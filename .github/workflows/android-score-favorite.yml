@@ -2,27 +2,26 @@ name: Build Android (CFSpeedPick)
 
 on:
   workflow_dispatch:
-    inputs:
-      build_fat:
-        description: 'Also build universal (all ABI) APK'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
-env:
-  ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-  ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-  ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-  ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-
 jobs:
   android:
+    name: Build Android (CFSpeedPick)
     runs-on: ubuntu-24.04
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v7
 
+      # The Wails CLI itself links against GTK4 and WebKitGTK on Linux,
+      # even when the target application is Android. Install host dependencies
+      # before `go install wails3`; this is separate from the Android NDK.
       - name: Install Wails Linux CLI dependencies
         run: |
           sudo apt-get update
@@ -51,16 +50,19 @@ jobs:
       - name: Install Android SDK and NDK packages
         shell: bash
         run: |
-          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;26.3.11579264'
+          sdkmanager --install \
+            'platforms;android-36' \
+            'build-tools;36.0.0' \
+            'ndk;26.3.11579264'
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.3.11579264" >> "$GITHUB_ENV"
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/setup@v3
         with:
           version: 12
-          run_install: |
-            - recursive: true
-              args: [--frozen-lockfile]
-              cwd: cmd/gui/frontend
+          runtime: node@22
+          working-directory: cmd/gui/frontend
+          cache: true
+          install: false
 
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
@@ -69,44 +71,60 @@ jobs:
         shell: bash
         run: |
           for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            if [ -z "${!name}" ]; then echo "::error::$name missing"; exit 1; fi
+            if [ -z "${!name}" ]; then
+              echo "::error::$name is required. Configure all four Android signing secrets before creating a release."
+              exit 1
+            fi
           done
+
           keystore="$RUNNER_TEMP/cfspeedpick-release.p12"
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
-          test -s "$keystore" || { echo 'empty keystore' >&2; exit 1; }
+          test -s "$keystore" || { echo 'Decoded Android keystore is empty.' >&2; exit 1; }
           chmod 600 "$keystore"
           keytool -list -storetype PKCS12 -keystore "$keystore" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
           echo "ANDROID_KEYSTORE_FILE=$keystore" >> "$GITHUB_ENV"
 
-      - name: Build signed APK (arm64)
+      - name: Build and verify signed ABI-specific APKs and universal AAB
         shell: bash
         run: |
+          mkdir -p bin/release-assets
           apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          rm -f build/android/app/src/main/jniLibs/arm64-v8a/libwails.so build/android/app/src/main/jniLibs/x86_64/libwails.so
+
+          # Build one ABI per APK. Remove the previous Wails shared library first,
+          # otherwise Gradle may package both ABIs into the next APK.
+          rm -f \
+            build/android/app/src/main/jniLibs/arm64-v8a/libwails.so \
+            build/android/app/src/main/jniLibs/x86_64/libwails.so
           rm -rf build/android/app/build
           wails3 task android:package "GUI_VERSION=v0.1.0-score-favorites" ARCH=arm64
           test -s bin/cfspeedpick.apk
-          "$apksigner" verify --print-certs bin/cfspeedpick.apk
-          cp bin/cfspeedpick.apk bin/CFSpeedPick-arm64-v8a-v0.1.0-score-favorites.apk
-          sha256sum bin/CFSpeedPick-arm64-v8a-v0.1.0-score-favorites.apk
+          "$apksigner" verify --verbose --print-certs bin/cfspeedpick.apk
+          apk_libs=$(unzip -Z1 bin/cfspeedpick.apk | grep -E '^lib/(arm64-v8a|x86_64)/libwails\.so$' || true)
+          if [ "$apk_libs" != 'lib/arm64-v8a/libwails.so' ]; then
+            echo "Unexpected native libraries in ARM64 APK: ${apk_libs:-none}" >&2
+            exit 1
+          fi
+          cp bin/cfspeedpick.apk bin/cfspeedpick-arm64-v8a.apk
 
-      - name: Build signed APK (x86_64)
-        if: ${{ inputs.build_fat }}
-        shell: bash
-        run: |
-          rm -f build/android/app/src/main/jniLibs/arm64-v8a/libwails.so build/android/app/src/main/jniLibs/x86_64/libwails.so
+          rm -f \
+            build/android/app/src/main/jniLibs/arm64-v8a/libwails.so \
+            build/android/app/src/main/jniLibs/x86_64/libwails.so
           rm -rf build/android/app/build
           wails3 task android:package "GUI_VERSION=v0.1.0-score-favorites" ARCH=amd64
           test -s bin/cfspeedpick.apk
-          cp bin/cfspeedpick.apk bin/CFSpeedPick-x86_64-v0.1.0-score-favorites.apk
-          sha256sum bin/CFSpeedPick-x86_64-v0.1.0-score-favorites.apk
+          "$apksigner" verify --verbose --print-certs bin/cfspeedpick.apk
+          apk_libs=$(unzip -Z1 bin/cfspeedpick.apk | grep -E '^lib/(arm64-v8a|x86_64)/libwails\.so$' || true)
+          if [ "$apk_libs" != 'lib/x86_64/libwails.so' ]; then
+            echo "Unexpected native libraries in x86_64 APK: ${apk_libs:-none}" >&2
+            exit 1
+          fi
+          cp bin/cfspeedpick.apk bin/cfspeedpick-x86_64.apk
 
-      - name: Upload APK artifacts
-        uses: actions/upload-artifact@v4
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v7
         with:
           name: cfspeedpick-android
-          path: bin/CFSpeedPick-*.apk
+          path: bin/release-assets/*
+          if-no-files-found: error
+          retention-days: 7
 
-      - name: Clean signing keystore
-        if: always()
-        run: rm -f "$RUNNER_TEMP/cfspeedpick-release.p12"

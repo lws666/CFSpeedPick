@@ -110,19 +110,6 @@ jobs:
           fi
           cp bin/cfspeedpick.apk bin/cfspeedpick-arm64-v8a.apk
 
-          rm -f \
-            build/android/app/src/main/jniLibs/arm64-v8a/libwails.so \
-            build/android/app/src/main/jniLibs/x86_64/libwails.so
-          rm -rf build/android/app/build
-          wails3 task android:package "GUI_VERSION=v0.1.0-score-favorites" ARCH=amd64
-          test -s bin/cfspeedpick.apk
-          "$apksigner" verify --verbose --print-certs bin/cfspeedpick.apk
-          apk_libs=$(unzip -Z1 bin/cfspeedpick.apk | grep -E '^lib/(arm64-v8a|x86_64)/libwails\.so$' || true)
-          if [ "$apk_libs" != 'lib/x86_64/libwails.so' ]; then
-            echo "Unexpected native libraries in x86_64 APK: ${apk_libs:-none}" >&2
-            exit 1
-          fi
-          cp bin/cfspeedpick.apk bin/cfspeedpick-x86_64.apk
 
       - name: Upload Android artifact
         uses: actions/upload-artifact@v7

@@ -2617,3 +2617,9 @@ html.is-mobile .help-page-layout > * + * { margin-top: 0.625rem; }
 html.is-mobile .help-nav-item > * + * { margin-left: 0.375rem; }
 .mihomo-result-brand-tags .result-service-tag > * + * { margin-left: 0.28rem; }
 }
+
+/* ===== 综合评分（P1） ===== */
+.score-cell.score-high { color: #34d399; font-weight: 700; }
+.score-cell.score-mid { color: #fbbf24; font-weight: 700; }
+.score-cell.score-low { color: #9ca3af; }
+.metric-score { color: #8be9ff; }

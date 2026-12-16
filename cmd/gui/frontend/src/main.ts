@@ -4,6 +4,20 @@ import { Events, Window } from "@wailsio/runtime";
 import { ScanService } from "../bindings/github.com/sinspired/CloudflareBestIP/internal/scanservice";
 import { markdownToHTML } from "./utils/markdown";
 import { initI18n, t } from "./i18n";
+import { scoreResults, type ScoreWeights } from "./scoring";
+
+// 对扫描结果计算综合评分（固定默认权重），写回 score/confidence/unavailable 字段。
+function applyScores(summary: ScanSummary): void {
+  if (!summary || !Array.isArray(summary.results) || !summary.results.length) return;
+  const weights: ScoreWeights = { availability: 0.25, latency: 0.35, download: 0.30, route: 0.10 };
+  const scored = scoreResults(summary.results as any[], weights);
+  summary.results.forEach((item, index) => {
+    const r = scored[index];
+    (item as ScanResult).score = r.score;
+    (item as ScanResult).scoreConfidence = r.confidence;
+    (item as ScanResult).scoreUnavailable = r.unavailable;
+  });
+}
 
 function supportsFlexGap(): boolean {
   const probe = document.createElement("div");
@@ -112,7 +126,7 @@ setupWindowControls();
 
 type ScanProgress = { phase: string; done: number; total: number; alive: number; qualified: number; message?: string };
 type ProxyIPStatus = "valid" | "invalid" | "untested" | "skipped";
-type ScanResult = { ip: string; port: number; tls: boolean; dataCenter: string; region: string; country: string; city: string; latencyMs: number; tcpLatencyMs: number; downloadSpeed: number; ispType?: string; ispOrg?: string; ispAsn?: string; ispLine?: string; ispSource?: string; ipNative: boolean; ipNativeKnown: boolean; cloudflareIPKnown: boolean; cloudflareOfficial: boolean; speedTested: boolean; speedPartial: boolean; speedError?: string; qualified: boolean; premiumRouteStatus?: string; premiumRouteError?: string; premiumRouteASNDataReady?: boolean; premiumRouteSegments?: PremiumRouteSegment[]; proxyIPStatus?: ProxyIPStatus; proxyIPProvider?: string; proxyIPMessage?: string };
+type ScanResult = { ip: string; port: number; tls: boolean; dataCenter: string; region: string; country: string; city: string; latencyMs: number; tcpLatencyMs: number; downloadSpeed: number; ispType?: string; ispOrg?: string; ispAsn?: string; ispLine?: string; ispSource?: string; ipNative: boolean; ipNativeKnown: boolean; cloudflareIPKnown: boolean; cloudflareOfficial: boolean; speedTested: boolean; speedPartial: boolean; speedError?: string; qualified: boolean; premiumRouteStatus?: string; premiumRouteError?: string; premiumRouteASNDataReady?: boolean; premiumRouteSegments?: PremiumRouteSegment[]; proxyIPStatus?: ProxyIPStatus; proxyIPProvider?: string; proxyIPMessage?: string; score?: number; scoreConfidence?: "full" | "partial" | "low"; scoreUnavailable?: boolean };
 type PremiumRouteSegment = { asn: string; provider: string; line: string; color: "mobile" | "unicom" | "telecom"; hopStart: number; hopEnd: number };
 type ScanSummary = {
   stopped: boolean; total: number; alive: number; qualified: number; outputFile: string; elapsedSeconds: number;
@@ -253,7 +267,7 @@ let logHistoryStart = 0;
 let pendingLogLines: string[] = [];
 let logRenderFrame = 0;
 
-type ResultSortKey = "ip" | "proxyIP" | "location" | "ispType" | "proxyIPNetwork" | "ispOrg" | "ispAsn" | "tcpLatencyMs" | "latencyMs" | "downloadSpeed" | "ipv4" | "ipv6" | "native" | "tls" | "status" | "transport" | "family" | "official" | "stack" | "proxy" | "cloudflare" | "chatgpt" | "platforms" | "youtubePremium";
+type ResultSortKey = "ip" | "proxyIP" | "location" | "ispType" | "proxyIPNetwork" | "ispOrg" | "ispAsn" | "tcpLatencyMs" | "latencyMs" | "downloadSpeed" | "ipv4" | "ipv6" | "native" | "tls" | "status" | "transport" | "family" | "official" | "stack" | "proxy" | "cloudflare" | "chatgpt" | "platforms" | "youtubePremium" | "score";
 type ResultSortState = { key: ResultSortKey; direction: 1 | -1 } | null;
 let resultSort: ResultSortState = null;
 let resultView: "cards" | "list" = window.matchMedia("(min-width: 1101px)").matches ? "list" : "cards";
@@ -267,11 +281,11 @@ let suppressNextResultClick = false;
 let mobileSelectionMode = false;
 const resultSortDefaults: Record<ResultSortKey, 1 | -1> = {
   ip: 1, proxyIP: -1, location: 1, ispType: 1, proxyIPNetwork: 1, ispOrg: 1, ispAsn: 1, tcpLatencyMs: 1, latencyMs: 1, downloadSpeed: -1, ipv4: 1, ipv6: 1,
-  native: 1, tls: 1, status: -1, transport: -1, family: 1, official: -1, stack: 1, proxy: 1, cloudflare: -1, chatgpt: -1, platforms: 1, youtubePremium: -1,
+  native: 1, tls: 1, status: -1, transport: -1, family: 1, official: -1, stack: 1, proxy: 1, cloudflare: -1, chatgpt: -1, platforms: 1, youtubePremium: -1, score: -1,
 };
 const naturalCollator = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
 
-type CDNColumnKey = "endpoint" | "proxyip" | "location" | "type" | "native" | "tcp" | "http" | "speed" | "status" | "tls" | "company" | "asn";
+type CDNColumnKey = "endpoint" | "proxyip" | "location" | "type" | "native" | "tcp" | "http" | "speed" | "status" | "tls" | "company" | "asn" | "score";
 type CDNColumnSpec = { key: CDNColumnKey; label: string; visibleByDefault: boolean; sortKey?: ResultSortKey; locked?: boolean };
 const cdnColumnSpecs: CDNColumnSpec[] = [
   { key: "endpoint", label: "IP:端口", visibleByDefault: true, sortKey: "ip", locked: true },
@@ -283,6 +297,7 @@ const cdnColumnSpecs: CDNColumnSpec[] = [
   { key: "http", label: "延迟", visibleByDefault: true, sortKey: "latencyMs" },
   { key: "speed", label: "速度", visibleByDefault: true, sortKey: "downloadSpeed" },
   { key: "status", label: "状态", visibleByDefault: true, sortKey: "status" },
+  { key: "score", label: "评分", visibleByDefault: true, sortKey: "score" },
   { key: "tls", label: "TLS", visibleByDefault: false, sortKey: "tls" },
   { key: "company", label: "ISP / Company", visibleByDefault: true, sortKey: "ispOrg" },
   { key: "asn", label: "ASN", visibleByDefault: false, sortKey: "ispAsn" },
@@ -2740,6 +2755,9 @@ function sortResultValue(item: ResultItem, key: ResultSortKey): string | number 
         }
       }
       return null;
+    case "score":
+      if ("score" in item && typeof item.score === "number") return item.score;
+      return null;
     case "status":
       if ("qualified" in item) return item.qualified ? 1 : 0;
       if ("runtime_error" in item) return item.runtime_error ? 0 : item.success ? 2 : 1;
@@ -3000,7 +3018,7 @@ const mihomoMinimumColumnWidths: Record<string, number> = {
 };
 const cdnDefaultColumnWidths: Record<CDNColumnKey, number> = {
   endpoint: 176, proxyip: 62, location: 110, type: 66, native: 64,
-  tcp: 54, http: 54, speed: 72, status: 48, tls: 48, company: 92, asn: 66,
+  tcp: 54, http: 54, speed: 72, status: 48, tls: 48, company: 92, asn: 66, score: 56,
 };
 
 function tableColumnWidthKey(columnKey: string): string {
@@ -4324,6 +4342,10 @@ function renderCDNCard(item: ScanResult, container: ParentNode = resultCards) {
   if (isCardFieldVisible("tls")) appendCardField(card.fields, "TLS", item.tls ? "已启用" : "未启用");
   if (isCardFieldVisible("native")) appendCardField(card.fields, "IP 属性", item.ipNativeKnown ? (item.ipNative ? "原生" : "广播") : "未知");
   if (isCardFieldVisible("proxyip")) appendCardField(card.fields, "ProxyIP 状态", proxyIPCardStatus(item));
+  if (isCardFieldVisible("score")) {
+    const conf = item.scoreConfidence === "full" ? "完整" : item.scoreConfidence === "partial" ? "部分测" : "置信低";
+    appendCardField(card.fields, "综合评分", item.score === undefined ? "—" : `${item.score}/100 · ${conf}`, "metric metric-score");
+  }
   appendPremiumRouteField(card.fields, item.premiumRouteStatus, item.premiumRouteError, item.premiumRouteASNDataReady, item.premiumRouteSegments);
   const footer = document.createElement("footer");
   footer.className = "result-card-footer";
@@ -4980,6 +5002,18 @@ function renderCDNRow(item: ScanResult, columns: CDNColumnSpec[], container: Par
       case "tls": appendCDNCell(row, "tls", item.tls ? "TLS" : "NoTLS"); break;
       case "company": appendCDNCell(row, "company", item.ispOrg || "—", item.ispOrg || "Company 未查询"); break;
       case "asn": appendCDNCell(row, "asn", compactASNLineText(item.ispAsn, item.ispLine), compactASNLineText(item.ispAsn, item.ispLine) === "—" ? "ASN 未查询" : compactASNLineText(item.ispAsn, item.ispLine)); break;
+      case "score": {
+        const score = item.score;
+        const label = score === undefined ? "—" : String(score);
+        const conf = item.scoreConfidence || "low";
+        const confText = conf === "full" ? "完整" : conf === "partial" ? "部分测" : "置信低";
+        const cell = appendCDNCell(row, "score", label, `综合评分 ${label}（${confText}）`);
+        if (cell) {
+          cell.classList.add("score-cell");
+          if (score !== undefined) cell.classList.add(score >= 80 ? "score-high" : score >= 60 ? "score-mid" : "score-low");
+        }
+        break;
+      }
     }
   }
   appendRowCopyButton(row, resultKey(item));
@@ -8650,6 +8684,7 @@ try {
   });
   Events.On("scan:complete", event => {
     const summary = eventData<ScanSummary>(event);
+    applyScores(summary);
     lastSummary = summary;
     if (summary.results?.length) {
       lastCompletedCDNSummary = summary;
@@ -9875,6 +9910,7 @@ function restoreCachedSummaries() {
     }
   };
   lastSummary = read<ScanSummary>("cdn");
+  if (lastSummary) applyScores(lastSummary);
   const compactCachedSummary = readCachedCDNCandidateSummary();
   lastCompletedCDNSummary = compactCachedSummary || (lastSummary?.results?.length ? lastSummary : readCachedCDNSummary());
   if (lastSummary?.results?.length && !compactCachedSummary) saveCachedCDNCandidates(lastSummary);

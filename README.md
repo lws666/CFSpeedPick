@@ -1,3 +1,5 @@
+> **派生版本说明**：本项目 CFSpeedPick 基于 [sinspired/CloudflareBestIP](https://github.com/sinspired/CloudflareBestIP)（GPL-3.0）二次开发，新增综合评分与收藏功能。保留上游版权与 GPL-3.0 许可证，源码按 GPL-3.0 公开。本派生版包名 `com.lindev.cfspeedpick`（最终名称待确认）。
+
 # CloudflareBestIP
 
 [![Go](https://img.shields.io/github/go-mod/go-version/sinspired/CloudflareBestIP?logo=go)](https://github.com/sinspired/CloudflareBestIP/blob/main/go.mod)

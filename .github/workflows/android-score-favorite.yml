@@ -1,0 +1,57 @@
+# 本地预备的 Android 构建工作流（草稿，未启用/未推送）。
+# 使用时需在 fork 仓库的 Settings > Secrets and variables > Actions 配置签名密钥：
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+# 注意：本文件不含任何密钥；keystore 不提交仓库。
+name: Build Android (CFSpeedPick)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install Wails CLI
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+      - name: Restore keystore
+        run: |
+          mkdir -p build/android/app
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > build/android/app/release.jks
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      - name: Build signed release APK
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ github.workspace }}/build/android/app/release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          wails3 task android:build:production APP_ID=com.lindev.cfspeedpick GUI_VERSION=${GITHUB_REF_NAME}
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: cfspeedpick-android
+          path: bin/*.apk
+      - name: Clean keystore
+        if: always()
+        run: rm -f build/android/app/release.jks

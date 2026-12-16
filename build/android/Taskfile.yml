@@ -8,7 +8,7 @@ includes:
       APP_DIR: ../../cmd/gui
 
 vars:
-  APP_ID: '{{.APP_ID | default "com.sinspired.cloudflarebestip"}}'
+  APP_ID: '{{.APP_ID | default "com.lindev.cfspeedpick"}}'
   MIN_SDK: '21'
   TARGET_SDK: '36'
   # The emulator runs the host architecture; physical devices are arm64

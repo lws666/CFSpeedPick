@@ -6,11 +6,11 @@ version: '3'
 # This information is used to generate the build assets.
 info:
   companyName: "Sinspired" # The name of the company
-  productName: "Cloudflare Best IP" # The name of the application
-  productIdentifier: "com.sinspired.cloudflarebestip" # The unique product identifier
-  description: "Cloudflare IP 优选与网络测速工具" # The application description
+  productName: "CFSpeedPick" # The name of the application
+  productIdentifier: "com.lindev.cfspeedpick" # The unique product identifier
+  description: "CFSpeedPick - Cloudflare IP 优选、评分与收藏" # The application description
   copyright: "(c) 2026, Sinspired" # Copyright text
-  comments: "Cloudflare Best IP Desktop" # Comments
+  comments: "CFSpeedPick Desktop (derived from CloudflareBestIP)" # Comments
   version: "0.1.0" # The application version
   # cfBundleIconName: "appicon" # The macOS icon name in Assets.car icon bundles (optional)
   #                               # Should match the name of your .icon file without the extension

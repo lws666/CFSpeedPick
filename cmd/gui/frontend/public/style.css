@@ -2623,3 +2623,14 @@ html.is-mobile .help-nav-item > * + * { margin-left: 0.375rem; }
 .score-cell.score-mid { color: #fbbf24; font-weight: 700; }
 .score-cell.score-low { color: #9ca3af; }
 .metric-score { color: #8be9ff; }
+
+/* ===== 收藏（P2） ===== */
+.fav-tools { display: inline-flex; gap: 6px; align-items: center; }
+.fav-btn, .fav-star { cursor: pointer; border: 1px solid rgba(136,180,220,.35); background: rgba(20,40,60,.5); color: #cfe6f7; border-radius: 8px; padding: 4px 9px; font-size: 12px; }
+.fav-btn:hover, .fav-star:hover { border-color: #6cb8ff; color: #fff; }
+.fav-star { padding: 2px 7px; margin-left: 6px; }
+.fav-panel { margin: 12px 0; padding: 12px; border: 1px solid rgba(136,180,220,.25); border-radius: 12px; background: rgba(10,25,40,.55); }
+.fav-panel-title { font-weight: 700; color: #8be9ff; margin-bottom: 10px; }
+.fav-empty { color: #9ab; font-size: 13px; }
+.fav-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.fav-table th, .fav-table td { padding: 6px 8px; text-align: left; border-bottom: 1px solid rgba(136,180,220,.15); }

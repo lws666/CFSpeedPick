@@ -5,6 +5,8 @@ import { ScanService } from "../bindings/github.com/sinspired/CloudflareBestIP/i
 import { markdownToHTML } from "./utils/markdown";
 import { initI18n, t } from "./i18n";
 import { scoreResults, type ScoreWeights } from "./scoring";
+import { initFavoritesUI, attachFavoriteButton, type FavUICallbacks } from "./favorites-ui";
+import type { FavoriteEntry } from "./favorites";
 
 // 对扫描结果计算综合评分（固定默认权重），写回 score/confidence/unavailable 字段。
 function applyScores(summary: ScanSummary): void {
@@ -17,6 +19,27 @@ function applyScores(summary: ScanSummary): void {
     (item as ScanResult).scoreConfidence = r.confidence;
     (item as ScanResult).scoreUnavailable = r.unavailable;
   });
+}
+
+// P2：初始化收藏 UI（工具条按钮 + 收藏面板 + 复制/复测联动）。
+function initFavorites(): void {
+  const toolbar = byId<HTMLElement>("resultTools");
+  const panelParent = byId<HTMLElement>("resultSection");
+  if (!toolbar || !panelParent) return;
+  const callbacks: FavUICallbacks = {
+    getResultByKey: () => undefined,
+    onCopy: text => { void copyText(text); },
+    formatEntryText: e => `${e.ip.includes(":") ? `[${e.ip}]` : e.ip}:${e.port}${e.note ? "#" + e.note.replace(/^#/, "") : ""}`,
+    t: (text: string) => t(text),
+    onRetest: e => {
+      // 复测：把该 IP 填入 directIP，切 CDN 模式后启动扫描（测速/可用性沿用现有流程）。
+      setTaskMode("cdn");
+      const field = byId<HTMLInputElement>("directIP");
+      if (field) field.value = `${e.ip.includes(":") ? `[${e.ip}]` : e.ip}:${e.port}`;
+      void startScan();
+    },
+  };
+  initFavoritesUI(toolbar, panelParent, callbacks);
 }
 
 function supportsFlexGap(): boolean {
@@ -5092,6 +5115,19 @@ function appendRowCopyButton(row: HTMLTableRowElement, key: string) {
   button.title = taskMode === "mihomo" ? "复制完整 Mihomo 节点 YAML" : "复制节点";
   button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"></path></svg>';
   cell.appendChild(button);
+  // P2：CDN 结果行加收藏星标
+  if (taskMode === "cdn") {
+    const idx = key.startsWith("cdn:") ? Number(key.slice(4)) : -1;
+    const item = idx >= 0 && lastSummary ? lastSummary.results[idx] : undefined;
+    if (item) {
+      const entry: FavoriteEntry = {
+        ip: item.ip, port: item.port, tls: item.tls, country: item.country, city: item.city,
+        dataCenter: item.dataCenter, ispLine: item.ispLine, score: item.score,
+        scoreConfidence: item.scoreConfidence, addedAt: new Date().toISOString(),
+      };
+      attachFavoriteButton(cell, `${item.ip}:${item.port}`, () => entry);
+    }
+  }
 }
 
 function itemCopyText(key: string): string {
@@ -9950,5 +9986,6 @@ void (async () => {
     : (libraries.some(item => item.id === preferredLibrary) ? preferredLibrary : "__scan_current__");
   renderProxyIPLibraryOptions();
   restoreCachedSummaries();
+  initFavorites();
   await saveAppSettings();
 })();

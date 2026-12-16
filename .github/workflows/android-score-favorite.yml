@@ -4,76 +4,109 @@ on:
   workflow_dispatch:
     inputs:
       build_fat:
-        description: 'Build universal (all ABI) APK'
+        description: 'Also build universal (all ABI) APK'
         type: boolean
         default: false
 
 permissions:
   contents: read
 
+env:
+  ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+  ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+  ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+  ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
 jobs:
   android:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v7
+      - name: Install Wails Linux CLI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+          pkg-config --modversion gtk4 webkitgtk-6.0
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
+          cache: true
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
         with:
-          node-version: 22
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+          accept-android-sdk-licenses: 'true'
+          log-accepted-android-sdk-licenses: 'false'
+
+      - name: Install Android SDK and NDK packages
+        shell: bash
+        run: |
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;26.3.11579264'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.3.11579264" >> "$GITHUB_ENV"
+
       - uses: pnpm/action-setup@v4
         with:
           version: 12
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      # ubuntu-latest already ships Android SDK; use preinstalled ANDROID_HOME.
-      - name: Verify Android SDK
-        run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          test -d "$ANDROID_HOME/platforms" || { echo "Android SDK missing"; exit 1; }
-      - name: Install Wails Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libayatana-appindicator3-dev
+          run_install: |
+            - recursive: true
+              args: [--frozen-lockfile]
+              cwd: cmd/gui/frontend
 
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 
-      - name: Restore signing keystore
+      - name: Configure Android release signing
+        shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/signing"
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/signing/release.jks"
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then echo "::error::$name missing"; exit 1; fi
+          done
+          keystore="$RUNNER_TEMP/cfspeedpick-release.p12"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          test -s "$keystore" || { echo 'empty keystore' >&2; exit 1; }
+          chmod 600 "$keystore"
+          keytool -list -storetype PKCS12 -keystore "$keystore" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          echo "ANDROID_KEYSTORE_FILE=$keystore" >> "$GITHUB_ENV"
 
-      - name: Build signed APK
-        env:
-          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/signing/release.jks
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Build signed APK (arm64)
+        shell: bash
         run: |
-          if [ "${{ inputs.build_fat }}" = "true" ]; then
-            wails3 task android:package:fat "GUI_VERSION=v0.1.0-score-favorites"
-          else
-            wails3 task android:package "GUI_VERSION=v0.1.0-score-favorites"
-          fi
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          rm -f build/android/app/src/main/jniLibs/arm64-v8a/libwails.so build/android/app/src/main/jniLibs/x86_64/libwails.so
+          rm -rf build/android/app/build
+          wails3 task android:package "GUI_VERSION=v0.1.0-score-favorites" ARCH=arm64
+          test -s bin/cfspeedpick.apk
+          "$apksigner" verify --print-certs bin/cfspeedpick.apk
+          cp bin/cfspeedpick.apk bin/CFSpeedPick-arm64-v8a-v0.1.0-score-favorites.apk
+          sha256sum bin/CFSpeedPick-arm64-v8a-v0.1.0-score-favorites.apk
 
-      - name: Report APK
+      - name: Build signed APK (x86_64)
+        if: ${{ inputs.build_fat }}
+        shell: bash
         run: |
-          ls -lh bin/*.apk
-          sha256sum bin/*.apk
+          rm -f build/android/app/src/main/jniLibs/arm64-v8a/libwails.so build/android/app/src/main/jniLibs/x86_64/libwails.so
+          rm -rf build/android/app/build
+          wails3 task android:package "GUI_VERSION=v0.1.0-score-favorites" ARCH=amd64
+          test -s bin/cfspeedpick.apk
+          cp bin/cfspeedpick.apk bin/CFSpeedPick-x86_64-v0.1.0-score-favorites.apk
+          sha256sum bin/CFSpeedPick-x86_64-v0.1.0-score-favorites.apk
 
-      - name: Upload APK artifact
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
           name: cfspeedpick-android
-          path: bin/*.apk
+          path: bin/CFSpeedPick-*.apk
 
       - name: Clean signing keystore
         if: always()
-        run: rm -rf "$RUNNER_TEMP/signing"
+        run: rm -f "$RUNNER_TEMP/cfspeedpick-release.p12"

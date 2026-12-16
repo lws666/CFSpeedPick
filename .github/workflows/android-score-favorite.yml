@@ -128,7 +128,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: cfspeedpick-android
-          path: bin/release-assets/*
+          path: bin/cfspeedpick-*.apk
           if-no-files-found: error
           retention-days: 7
 

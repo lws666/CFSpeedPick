@@ -487,11 +487,11 @@ func isApiKeyNotExceed(apiKey string) bool {
 
 func main() {
 	// apiKey := "" // 替换为你的API密钥
-	apiKey := "085820d1fef7d000"
+	apiKey := "" // 请自行填写 API Key（原硬编码示例值已移除）
 	if isApiKeyNotExceed(apiKey) {
-		apiKey = "085820d1fef7d000"
+		apiKey = ""
 	} else {
-		apiKey = "7bfde515e7f4c845"
+		apiKey = ""
 	}
 	readLocationData()
 	fmt.Print("\033[2J\033[0;0H") // 清空屏幕

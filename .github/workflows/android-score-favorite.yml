@@ -86,6 +86,10 @@ jobs:
 
       - name: Build and verify signed ABI-specific APKs and universal AAB
         shell: bash
+        env:
+          # Bindings generation uses Go AST with host CGO; disable it so jni.h
+          # is not needed there. android:compile:go:shared re-enables CGO with NDK.
+          CGO_ENABLED: '0'
         run: |
           mkdir -p bin/release-assets
           apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
